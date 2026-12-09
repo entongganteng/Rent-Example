@@ -10,33 +10,35 @@ Public Sub Clear_Inputs()
     Dim dtFrom As Date
     Dim dtTo As Date
 
+    On Error GoTo ErrHandler
     Set ws = ThisWorkbook.Sheets("Input_Workspace")
     dtFrom = CDate(DEFAULT_FROM_DT)
     dtTo = CDate(DEFAULT_TO_DT)
 
     Application.ScreenUpdating = False
     Application.EnableEvents = False
-    On Error GoTo CleanExit
 
-    ' Clear input rows starting from row 16
     ws.Range("B" & START_ROW & ":G" & END_ROW).ClearContents
-
-    ' Set default Start/From and End/To dates on row 16
     ws.Range("D" & START_ROW).Value = dtFrom
     ws.Range("E" & START_ROW).Value = dtTo
     ws.Range("D" & START_ROW & ":E" & START_ROW).NumberFormat = "yyyy-mm-dd hh:mm:ss"
 
-CleanExit:
     Application.EnableEvents = True
     Application.ScreenUpdating = True
     MsgBox "Inputs cleared from row " & START_ROW & " and default dates set on row " & START_ROW & ".", vbInformation, "PPS Tool"
+    Exit Sub
+
+ErrHandler:
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    MsgBox "Error in Clear_Inputs: " & Err.Description, vbCritical, "PPS Tool Error"
 End Sub
 
 Public Sub Refresh_SQL()
     Dim ws As Worksheet
 
+    On Error GoTo ErrHandler
     Application.ScreenUpdating = False
-    On Error GoTo CleanExit
 
     For Each ws In ThisWorkbook.Worksheets
         ws.Calculate
@@ -46,9 +48,13 @@ Public Sub Refresh_SQL()
     Application.CalculateUntilAsyncQueriesDone
     Application.Calculation = xlCalculationAutomatic
 
-CleanExit:
     Application.ScreenUpdating = True
     MsgBox "Database refreshed and line numbers updated.", vbInformation, "PPS Tool"
+    Exit Sub
+
+ErrHandler:
+    Application.ScreenUpdating = True
+    MsgBox "Error in Refresh_SQL: " & Err.Description, vbCritical, "PPS Tool Error"
 End Sub
 
 Public Sub Export_Dynamics()
@@ -57,7 +63,9 @@ Public Sub Export_Dynamics()
     Dim overlapCount As Long
     Dim resp As VbMsgBoxResult
     Dim wsIn As Worksheet
+    Dim exportedCount As Long
 
+    On Error GoTo ErrHandler
     Set wsIn = ThisWorkbook.Sheets("Input_Workspace")
     folderPath = ThisWorkbook.Path
 
@@ -67,9 +75,7 @@ Public Sub Export_Dynamics()
     End If
 
     ApplyDefaultDatesToActiveRows
-    wsIn.Calculate
-    ThisWorkbook.Sheets("New_PPS_Load").Calculate
-    ThisWorkbook.Sheets("Stop_Existing_PPS").Calculate
+    Application.CalculateFullRebuild
 
     datePrefix = Format(Date, "yyyymmdd")
     overlapCount = Application.WorksheetFunction.CountIf(wsIn.Range("I" & START_ROW & ":I" & END_ROW), "OVERLAP - Running PPS")
@@ -85,17 +91,24 @@ Public Sub Export_Dynamics()
         If resp = vbCancel Then Exit Sub
 
         If resp = vbYes Then
-            ExportNonEmptyRows "Stop_Existing_PPS", folderPath & "\" & datePrefix & "-pps-stop.xlsx"
-            ExportNonEmptyRows "New_PPS_Load", folderPath & "\" & datePrefix & "-pps-new.xlsx"
-            MsgBox "Exported stop and new PPS files.", vbInformation, "PPS Tool"
+            exportedCount = ExportNonEmptyRows("Stop_Existing_PPS", folderPath & "\" & datePrefix & "-pps-stop.xlsx")
+            exportedCount = exportedCount + ExportNonEmptyRows("New_PPS_Load", folderPath & "\" & datePrefix & "-pps-new.xlsx")
+            MsgBox "Exported stop and new PPS files (" & exportedCount & " total rows).", vbInformation, "PPS Tool"
         Else
-            ExportNonEmptyRows "New_PPS_Load", folderPath & "\" & datePrefix & "-pps.xlsx"
-            MsgBox "Exported new PPS file.", vbInformation, "PPS Tool"
+            exportedCount = ExportNonEmptyRows("New_PPS_Load", folderPath & "\" & datePrefix & "-pps.xlsx")
+            MsgBox "Exported new PPS file (" & exportedCount & " rows).", vbInformation, "PPS Tool"
         End If
     Else
-        ExportNonEmptyRows "New_PPS_Load", folderPath & "\" & datePrefix & "-pps.xlsx"
-        MsgBox "Dynamics PPS export complete!", vbInformation, "PPS Tool"
+        exportedCount = ExportNonEmptyRows("New_PPS_Load", folderPath & "\" & datePrefix & "-pps.xlsx")
+        MsgBox "Dynamics PPS export complete (" & exportedCount & " rows)!", vbInformation, "PPS Tool"
     End If
+    Exit Sub
+
+ErrHandler:
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    Application.DisplayAlerts = True
+    MsgBox "Error in Export_Dynamics: " & Err.Description, vbCritical, "PPS Tool Error"
 End Sub
 
 Public Sub ApplyDefaultDatesToActiveRows()
@@ -110,7 +123,6 @@ Public Sub ApplyDefaultDatesToActiveRows()
 
     Application.ScreenUpdating = False
     Application.EnableEvents = False
-    On Error GoTo CleanExit
 
     For r = START_ROW To END_ROW
         If Application.WorksheetFunction.CountA(ws.Range("B" & r & ":C" & r & ",F" & r & ":G" & r)) > 0 Then
@@ -125,12 +137,11 @@ Public Sub ApplyDefaultDatesToActiveRows()
         End If
     Next r
 
-CleanExit:
     Application.EnableEvents = True
     Application.ScreenUpdating = True
 End Sub
 
-Private Sub ExportNonEmptyRows(ByVal srcSheetName As String, ByVal outPath As String)
+Private Function ExportNonEmptyRows(ByVal srcSheetName As String, ByVal outPath As String) As Long
     Dim srcWs As Worksheet
     Dim wbOut As Workbook
     Dim outWs As Worksheet
@@ -148,12 +159,17 @@ Private Sub ExportNonEmptyRows(ByVal srcSheetName As String, ByVal outPath As St
 
     outRow = 2
     lastRow = srcWs.Cells(srcWs.Rows.Count, "A").End(xlUp).Row
+    If lastRow < 2 Then
+        lastRow = srcWs.UsedRange.Row + srcWs.UsedRange.Rows.Count - 1
+    End If
 
     For r = 2 To lastRow
-        If Trim(CStr(srcWs.Cells(r, 1).Value)) <> "" Then
-            srcWs.Range("A" & r & ":AO" & r).Copy
-            outWs.Range("A" & outRow).PasteSpecial xlPasteValues
-            outRow = outRow + 1
+        If Application.WorksheetFunction.CountA(srcWs.Range("A" & r & ":AO" & r)) > 0 Then
+            If Trim(CStr(srcWs.Cells(r, 1).Value)) <> "" Then
+                srcWs.Range("A" & r & ":AO" & r).Copy
+                outWs.Range("A" & outRow).PasteSpecial xlPasteValues
+                outRow = outRow + 1
+            End If
         End If
     Next r
 
@@ -168,30 +184,6 @@ Private Sub ExportNonEmptyRows(ByVal srcSheetName As String, ByVal outPath As St
     wbOut.SaveAs Filename:=outPath, FileFormat:=51
     wbOut.Close SaveChanges:=False
     Application.DisplayAlerts = True
-End Sub
 
-
-
-
-
-
-
-
-
-
-
-
-
-WORKSHEET CHANGE
-
-
-
-
-Option Explicit
-
-Private Sub Worksheet_Change(ByVal Target As Range)
-    Dim watchRange As Range
-    Set watchRange = Me.Range("B16:C200,F16:G200")
-    If Application.Intersect(Target, watchRange) Is Nothing Then Exit Sub
-    ApplyDefaultDatesToActiveRows
-End Sub
+    ExportNonEmptyRows = outRow - 2
+End Function
