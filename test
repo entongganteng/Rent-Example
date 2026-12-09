@@ -86,7 +86,7 @@ Public Sub Export_Dynamics()
                       "  1) " & datePrefix & "-pps-stop.xlsx (stops active PPS tonight)" & vbCrLf & _
                       "  2) " & datePrefix & "-pps-new.xlsx (starts new PPS from today)" & vbCrLf & vbCrLf & _
                       "Click NO to generate only the new PPS file.", _
-                      vbYesNoCancel + vbWarning, "Active PPS Overlap Detected")
+                      vbYesNoCancel + vbExclamation, "Active PPS Overlap Detected")
 
         If resp = vbCancel Then Exit Sub
 
