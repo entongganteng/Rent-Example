@@ -1,14 +1,23 @@
 Option Explicit
 
+Private Const START_ROW As Long = 16
+Private Const END_ROW As Long = 200
 Private Const DEFAULT_FROM_DT As String = "2023-09-01 00:00:00"
 Private Const DEFAULT_TO_DT As String = "2099-01-31 23:59:59"
 
-Public Sub Clear_Inputs()
-    Dim ws As Worksheet
+Private Sub Worksheet_Change(ByVal Target As Range)
+    Dim watchRange As Range
+    Dim hitRange As Range
+    Dim cell As Range
+    Dim r As Long
     Dim dtFrom As Date
     Dim dtTo As Date
 
-    Set ws = ThisWorkbook.Sheets("Input_Workspace")
+    ' Watch input columns B, C, F, G from row 16 down to 200
+    Set watchRange = Me.Range("B" & START_ROW & ":C" & END_ROW & ",F" & START_ROW & ":G" & END_ROW)
+    Set hitRange = Application.Intersect(Target, watchRange)
+    If hitRange Is Nothing Then Exit Sub
+
     dtFrom = CDate(DEFAULT_FROM_DT)
     dtTo = CDate(DEFAULT_TO_DT)
 
@@ -16,159 +25,29 @@ Public Sub Clear_Inputs()
     Application.EnableEvents = False
     On Error GoTo CleanExit
 
-    ws.Range("B11:G200").ClearContents
+    For Each cell In hitRange
+        r = cell.Row
+        If r >= START_ROW And r <= END_ROW Then
+            If Trim(CStr(Me.Cells(r, 2).Value)) <> "" Or _
+               Trim(CStr(Me.Cells(r, 3).Value)) <> "" Or _
+               Trim(CStr(Me.Cells(r, 6).Value)) <> "" Or _
+               Trim(CStr(Me.Cells(r, 7).Value)) <> "" Then
 
-    ws.Range("B10").Value = "Vendor Number"
-    ws.Range("C10").Value = "BW Part Number"
-    ws.Range("D10").Value = "PPS Start Date"
-    ws.Range("E10").Value = "PPS End Date"
-    ws.Range("F10").Value = "Proposed PPS Price"
-    ws.Range("G10").Value = "UOM"
+                If IsEmpty(Me.Cells(r, 4).Value) Or Trim(CStr(Me.Cells(r, 4).Value)) = "" Then
+                    Me.Cells(r, 4).Value = dtFrom
+                End If
 
-    ws.Range("D11:D200").Value = dtFrom
-    ws.Range("E11:E200").Value = dtTo
-    ws.Range("D11:E200").NumberFormat = "yyyy-mm-dd hh:mm:ss"
+                If IsEmpty(Me.Cells(r, 5).Value) Or Trim(CStr(Me.Cells(r, 5).Value)) = "" Then
+                    Me.Cells(r, 5).Value = dtTo
+                End If
+
+                Me.Cells(r, 4).NumberFormat = "yyyy-mm-dd hh:mm:ss"
+                Me.Cells(r, 5).NumberFormat = "yyyy-mm-dd hh:mm:ss"
+            End If
+        End If
+    Next cell
 
 CleanExit:
     Application.EnableEvents = True
     Application.ScreenUpdating = True
-    MsgBox "Inputs cleared and default dates set.", vbInformation, "PPS Tool"
-End Sub
-
-Public Sub Refresh_SQL()
-    Dim ws As Worksheet
-
-    Application.ScreenUpdating = False
-    On Error GoTo CleanExit
-
-    For Each ws In ThisWorkbook.Worksheets
-        ws.Calculate
-    Next ws
-
-    ThisWorkbook.RefreshAll
-    Application.CalculateUntilAsyncQueriesDone
-    Application.Calculation = xlCalculationAutomatic
-
-CleanExit:
-    Application.ScreenUpdating = True
-    MsgBox "Database refreshed and line numbers updated.", vbInformation, "PPS Tool"
-End Sub
-
-Public Sub Export_Dynamics()
-    Dim folderPath As String
-    Dim datePrefix As String
-    Dim overlapCount As Long
-    Dim resp As VbMsgBoxResult
-    Dim wsIn As Worksheet
-
-    Set wsIn = ThisWorkbook.Sheets("Input_Workspace")
-    folderPath = ThisWorkbook.Path
-
-    If folderPath = "" Then
-        MsgBox "Please save this workbook first so files can be exported to the same folder.", vbExclamation, "PPS Tool"
-        Exit Sub
-    End If
-
-    ApplyDefaultDatesToActiveRows
-    wsIn.Calculate
-    ThisWorkbook.Sheets("New_PPS_Load").Calculate
-    ThisWorkbook.Sheets("Stop_Existing_PPS").Calculate
-
-    datePrefix = Format(Date, "yyyymmdd")
-    overlapCount = Application.WorksheetFunction.CountIf(wsIn.Range("I11:I200"), "OVERLAP - Running PPS")
-
-    If overlapCount > 0 Then
-        resp = MsgBox(overlapCount & " item(s) already have an active running PPS today." & vbCrLf & vbCrLf & _
-                      "Click YES to generate 2 files:" & vbCrLf & _
-                      "  1) " & datePrefix & "-pps-stop.xlsx (stops active PPS tonight)" & vbCrLf & _
-                      "  2) " & datePrefix & "-pps-new.xlsx (starts new PPS from today)" & vbCrLf & vbCrLf & _
-                      "Click NO to generate only the new PPS file.", _
-                      vbYesNoCancel + vbWarning, "Active PPS Overlap Detected")
-
-        If resp = vbCancel Then Exit Sub
-
-        If resp = vbYes Then
-            ExportNonEmptyRows "Stop_Existing_PPS", folderPath & "\" & datePrefix & "-pps-stop.xlsx"
-            ExportNonEmptyRows "New_PPS_Load", folderPath & "\" & datePrefix & "-pps-new.xlsx"
-            MsgBox "Exported stop and new PPS files.", vbInformation, "PPS Tool"
-        Else
-            ExportNonEmptyRows "New_PPS_Load", folderPath & "\" & datePrefix & "-pps.xlsx"
-            MsgBox "Exported new PPS file.", vbInformation, "PPS Tool"
-        End If
-    Else
-        ExportNonEmptyRows "New_PPS_Load", folderPath & "\" & datePrefix & "-pps.xlsx"
-        MsgBox "Dynamics PPS export complete!", vbInformation, "PPS Tool"
-    End If
-End Sub
-
-Private Sub ApplyDefaultDatesToActiveRows()
-    Dim ws As Worksheet
-    Dim r As Long
-    Dim dtFrom As Date
-    Dim dtTo As Date
-
-    Set ws = ThisWorkbook.Sheets("Input_Workspace")
-    dtFrom = CDate(DEFAULT_FROM_DT)
-    dtTo = CDate(DEFAULT_TO_DT)
-
-    Application.ScreenUpdating = False
-    Application.EnableEvents = False
-    On Error GoTo CleanExit
-
-    For r = 11 To 200
-        If Application.WorksheetFunction.CountA(ws.Range("B" & r & ":C" & r & ",F" & r & ":G" & r)) > 0 Then
-            If IsEmpty(ws.Cells(r, 4).Value) Or Trim(CStr(ws.Cells(r, 4).Value)) = "" Then
-                ws.Cells(r, 4).Value = dtFrom
-            End If
-            If IsEmpty(ws.Cells(r, 5).Value) Or Trim(CStr(ws.Cells(r, 5).Value)) = "" Then
-                ws.Cells(r, 5).Value = dtTo
-            End If
-            ws.Cells(r, 4).NumberFormat = "yyyy-mm-dd hh:mm:ss"
-            ws.Cells(r, 5).NumberFormat = "yyyy-mm-dd hh:mm:ss"
-        End If
-    Next r
-
-CleanExit:
-    Application.EnableEvents = True
-    Application.ScreenUpdating = True
-End Sub
-
-Private Sub ExportNonEmptyRows(ByVal srcSheetName As String, ByVal outPath As String)
-    Dim srcWs As Worksheet
-    Dim wbOut As Workbook
-    Dim outWs As Worksheet
-    Dim lastRow As Long
-    Dim r As Long
-    Dim outRow As Long
-
-    Set srcWs = ThisWorkbook.Sheets(srcSheetName)
-    Set wbOut = Workbooks.Add(xlWBATWorksheet)
-    Set outWs = wbOut.Sheets(1)
-    outWs.Name = "Trade_agreement_import"
-
-    srcWs.Range("A1:AO1").Copy
-    outWs.Range("A1").PasteSpecial xlPasteValues
-
-    outRow = 2
-    lastRow = srcWs.Cells(srcWs.Rows.Count, "A").End(xlUp).Row
-
-    For r = 2 To lastRow
-        If Trim(CStr(srcWs.Cells(r, 1).Value)) <> "" Then
-            srcWs.Range("A" & r & ":AO" & r).Copy
-            outWs.Range("A" & outRow).PasteSpecial xlPasteValues
-            outRow = outRow + 1
-        End If
-    Next r
-
-    If outRow > 2 Then
-        outWs.Range("N2:O" & (outRow - 1)).NumberFormat = "yyyy-mm-dd hh:mm:ss"
-        outWs.Range("R2:S" & (outRow - 1)).NumberFormat = "yyyy-mm-dd hh:mm:ss"
-    End If
-
-    outWs.UsedRange.EntireColumn.AutoFit
-
-    Application.DisplayAlerts = False
-    wbOut.SaveAs Filename:=outPath, FileFormat:=51
-    wbOut.Close SaveChanges:=False
-    Application.DisplayAlerts = True
 End Sub
